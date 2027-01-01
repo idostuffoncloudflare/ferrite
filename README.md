@@ -33,6 +33,7 @@ Compiling Servo needs a lot of memory. If the machine has less than 16 GB, use t
 | Ctrl+F | Find in page |
 | Ctrl+D | Bookmark |
 | Ctrl+H | History |
+| Ctrl+M | Play the video on this page in mpv |
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom |
 | Alt+Left, Alt+Right | Back, forward |
 | F11 | Full screen |
@@ -40,6 +41,9 @@ Compiling Servo needs a lot of memory. If the machine has less than 16 GB, use t
 `--private` keeps no history, cookies or cache.
 
 ## Not there yet
+
+Servo has no Media Source Extensions, so the players on YouTube, Niconico and similar sites
+cannot work. The ▶ button opens the video in mpv instead (needs `mpv` and `yt-dlp`).
 
 Downloads, extensions, password saving, and sites that need DRM. Servo is still young, so some
 sites will look wrong or not work.

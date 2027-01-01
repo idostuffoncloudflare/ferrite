@@ -691,6 +691,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
         ("d", false) => Some(Action::ToggleBookmark),
         ("h", false) => Some(Action::ToggleHistory),
         ("f", false) => Some(Action::Find),
+        ("m", false) => Some(Action::PlayInMpv),
         ("q", false) => Some(Action::Quit),
         ("+" | "=", _) => Some(Action::Zoom(1.1)),
         ("-", _) => Some(Action::Zoom(1.0 / 1.1)),

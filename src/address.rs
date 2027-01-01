@@ -94,6 +94,29 @@ pub fn is_tracker(url: &Url) -> bool {
     })
 }
 
+/// Sites whose players need Media Source Extensions, which Servo lacks.
+const VIDEO_SITES: &[&str] = &[
+    "bilibili.com",
+    "dailymotion.com",
+    "nicovideo.jp",
+    "twitch.tv",
+    "vimeo.com",
+    "youtu.be",
+    "youtube.com",
+];
+
+pub fn is_video_site(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.domain().is_some_and(|host| {
+                VIDEO_SITES.iter().any(|site| {
+                    host.strip_suffix(site)
+                        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+                })
+            })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +144,14 @@ mod tests {
         assert_eq!(go("3.14"), "https://s.test/?q=3.14");
         assert_eq!(go("javascript:alert(1)"), "https://s.test/?q=javascript%3Aalert%281%29");
         assert_eq!(go("c++ & c"), "https://s.test/?q=c%2B%2B+%26+c");
+    }
+
+    #[test]
+    fn video_sites() {
+        assert!(is_video_site("https://www.youtube.com/watch?v=x"));
+        assert!(is_video_site("https://www.nicovideo.jp/watch/sm9"));
+        assert!(!is_video_site("https://notyoutube.com/"));
+        assert!(!is_video_site("file:///youtube.com"));
     }
 
     #[test]

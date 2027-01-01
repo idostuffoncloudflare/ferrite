@@ -78,6 +78,7 @@ pub enum Action {
     FocusAddress,
     ToggleBookmark,
     ToggleHistory,
+    PlayInMpv,
     Find,
     Zoom(f32),
     ResetZoom,
@@ -364,6 +365,7 @@ impl Browser {
                     self.store.toggle_bookmark(&tab.title, &tab.url);
                 }
             },
+            Action::PlayInMpv => play_in_mpv(&self.tabs[self.active].url),
             Action::ToggleHistory => self.show_history = !self.show_history,
             Action::Find => {
                 if self.page().is_some() {
@@ -685,6 +687,12 @@ impl Browser {
                 if icon_button(ui, star, has_page).on_hover_text("Bookmark (Ctrl+D)").clicked() {
                     actions.push(Action::ToggleBookmark);
                 }
+                if address::is_video_site(&self.tabs[self.active].url) {
+                    let play = icon_button(ui, "▶", true);
+                    if play.on_hover_text("Play this video in mpv (Ctrl+M)").clicked() {
+                        actions.push(Action::PlayInMpv);
+                    }
+                }
                 self.address_bar(ui, actions);
             });
         });
@@ -821,6 +829,7 @@ impl Browser {
             item(ui, "Reopen closed tab", "Ctrl+Shift+T", Action::ReopenTab);
             item(ui, "History", "Ctrl+H", Action::ToggleHistory);
             item(ui, "Find in page", "Ctrl+F", Action::Find);
+            item(ui, "Play video in mpv", "Ctrl+M", Action::PlayInMpv);
             ui.separator();
             item(ui, "Zoom in", "Ctrl++", Action::Zoom(1.1));
             item(ui, "Zoom out", "Ctrl+-", Action::Zoom(1.0 / 1.1));
@@ -1021,6 +1030,23 @@ impl Browser {
             });
         });
         self.show_history = open;
+    }
+}
+
+/// Hand the page to mpv, which finds the video with yt-dlp.
+fn play_in_mpv(url: &str) {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return;
+    }
+    match std::process::Command::new("mpv").args(["--force-window=immediate", "--", url]).spawn() {
+        // Wait for it on a thread so it does not linger as a zombie process.
+        Ok(mut player) => drop(std::thread::spawn(move || player.wait())),
+        Err(error) => {
+            eprintln!("ferrite: could not start mpv: {error}");
+            let _ = std::process::Command::new("notify-send")
+                .args(["--app-name=Ferrite", "Could not start mpv", "Install mpv and yt-dlp."])
+                .spawn();
+        },
     }
 }
 

@@ -24,10 +24,11 @@ Audio and video need GStreamer. On Arch:
 
 The script downloads Servo 0.9.0 and applies `patches/`, which add Media Source Extensions so that
 streaming sites can play video. The first patch is by
-[arihant2math](https://github.com/arihant2math/servo). Servo's own work on this is in
+[arihant2math](https://github.com/arihant2math/servo), and the media handling is done by
+[gstmse-rs](https://gitlab.freedesktop.org/slomo/gstmse-rs). Servo's own work on this is in
 [servo#22416](https://github.com/servo/servo/issues/22416).
 
-This needs GStreamer 1.26 or newer. Compiling Servo also needs a lot of memory. If the machine has
+This needs GStreamer 1.24 or newer. Compiling Servo also needs a lot of memory. If the machine has
 less than 16 GB, use the CI build, which is made for Arch Linux.
 
 ## Keys

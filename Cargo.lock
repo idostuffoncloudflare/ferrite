@@ -2283,6 +2283,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gstmse-rs"
+version = "0.1.0"
+source = "git+https://gitlab.freedesktop.org/slomo/gstmse-rs.git?rev=ec917cd8b7f1c8de0e57011a0b0b425b8878ad03#ec917cd8b7f1c8de0e57011a0b0b425b8878ad03"
+dependencies = [
+ "glib",
+ "gstreamer",
+ "gstreamer-app",
+ "gstreamer-base",
+ "gstreamer-pbutils",
+ "static_assertions",
+]
+
+[[package]]
 name = "gstreamer"
 version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2446,24 +2459,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "gstreamer-mse"
-version = "0.25.0"
+name = "gstreamer-pbutils"
+version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7ca9904b80a0688047407ee2ef6373645e0ecf1f8b6a185b55fce6aec106a97"
+checksum = "3b72d09000974d928f66735a0332fc89af5b12d5d6a5897da29c664718655b72"
 dependencies = [
  "glib",
  "gstreamer",
- "gstreamer-mse-sys",
+ "gstreamer-audio",
+ "gstreamer-pbutils-sys",
+ "gstreamer-video",
+ "libc",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
-name = "gstreamer-mse-sys"
+name = "gstreamer-pbutils-sys"
 version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38a61799981f19ed14d3761dc88896f824834d8a2560fa746d219777b20e5f86"
+checksum = "9a06c546a11c9fa836a509a0383e7aa5a6d2603a115a2d375608610442b7283c"
 dependencies = [
  "glib-sys",
+ "gobject-sys",
+ "gstreamer-audio-sys",
  "gstreamer-sys",
+ "gstreamer-video-sys",
  "libc",
  "system-deps",
 ]
@@ -6821,11 +6841,11 @@ dependencies = [
  "data-url",
  "glib",
  "glib-sys",
+ "gstmse-rs",
  "gstreamer",
  "gstreamer-app",
  "gstreamer-audio",
  "gstreamer-base",
- "gstreamer-mse",
  "gstreamer-play",
  "gstreamer-sdp",
  "gstreamer-sys",

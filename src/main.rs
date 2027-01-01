@@ -636,7 +636,7 @@ impl Running {
         let size = self.window_context.size();
         let [width, height] = [size.width, size.height];
         let pixels = self.egui.painter.read_screen_rgba([width, height]);
-        let bytes: Vec<u8> = pixels.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
+        let bytes: Vec<u8> = pixels.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
         match servo::RgbaImage::from_raw(width, height, bytes).map(|image| image.save(&path)) {
             Some(Ok(())) => println!("saved {}", path.display()),
             Some(Err(error)) => eprintln!("ferrite: could not save {}: {error}", path.display()),

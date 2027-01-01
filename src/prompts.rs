@@ -217,7 +217,7 @@ impl Prompt {
 }
 
 fn modal(ctx: &Context, heading: &str, content: impl FnOnce(&mut egui::Ui)) {
-    Modal::new(Id::new("page-prompt")).show(ctx, |ui| {
+    Modal::new(Id::unique("page-prompt")).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.strong(heading);
         ui.add_space(6.0);
@@ -227,7 +227,7 @@ fn modal(ctx: &Context, heading: &str, content: impl FnOnce(&mut egui::Ui)) {
 
 /// A floating list. Returns true if the user pressed the mouse outside it.
 fn popup(ctx: &Context, id: &str, at: Pos2, content: impl FnOnce(&mut egui::Ui)) -> bool {
-    let area = Area::new(Id::new(id))
+    let area = Area::new(Id::unique(id))
         .order(Order::Foreground)
         .pivot(Align2::LEFT_TOP)
         .fixed_pos(at)

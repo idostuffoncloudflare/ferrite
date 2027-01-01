@@ -677,7 +677,7 @@ impl Browser {
     }
 
     fn address_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let id = Id::new("address");
+        let id = Id::unique("address");
         let url = &self.tabs[self.active].url;
         if !self.address_focused {
             self.address.clone_from(url);
@@ -753,7 +753,7 @@ impl Browser {
         let suggestions = if typing { self.store.suggest(&self.address, 8) } else { vec![] };
         if !suggestions.is_empty() {
             self.suggestion = self.suggestion.map(|s| s.min(suggestions.len() - 1));
-            let area = Area::new(Id::new("suggestions"))
+            let area = Area::new(Id::unique("suggestions"))
                 .order(Order::Foreground)
                 .fixed_pos(response.rect.left_bottom() + Vec2::new(-10.0, 8.0))
                 .show(ui.ctx(), |ui| {
@@ -969,7 +969,7 @@ impl Browser {
         let Some(text) = self.page().and_then(WebView::status_text).filter(|t| !t.is_empty()) else {
             return;
         };
-        let painter = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::new("status")));
+        let painter = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::unique("status")));
         let galley = painter.layout_no_wrap(shorten(&text, 110), FontId::proportional(12.0), TEXT);
         let rect = Align2::LEFT_BOTTOM
             .anchor_rect(Rect::from_min_size(self.page_rect.left_bottom(), galley.size() + Vec2::new(14.0, 8.0)));

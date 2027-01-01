@@ -1,0 +1,79 @@
+Report the position of the media engine in currentTime during playback.
+
+diff --git a/components/media/backends/gstreamer/player.rs b/components/media/backends/gstreamer/player.rs
+index fb0a76c..a0e7709 100644
+--- a/components/media/backends/gstreamer/player.rs
++++ b/components/media/backends/gstreamer/player.rs
+@@ -329,6 +329,10 @@ impl PlayerInner {
+         self.source = Some(source);
+     }
+ 
++    pub fn position(&self) -> Option<f64> {
++        self.player.position().map(gstreamer::ClockTime::seconds_f64)
++    }
++
+     pub fn buffered(&self) -> Vec<Range<f64>> {
+         let mut buffered_ranges = vec![];
+ 
+@@ -1132,6 +1136,7 @@ impl Player for GStreamerPlayer {
+     inner_player_proxy!(seek, time, f64);
+     inner_player_proxy!(set_volume, volume, f64);
+     inner_player_proxy_getter!(volume, f64, DEFAULT_VOLUME);
++    inner_player_proxy_getter!(position, Option<f64>, None);
+     inner_player_proxy_getter!(buffered, Vec<Range<f64>>, DEFAULT_TIME_RANGES);
+     inner_player_proxy_getter!(seekable, Vec<Range<f64>>, DEFAULT_TIME_RANGES);
+     inner_player_proxy!(set_stream, stream, &MediaStreamId, only_stream, bool);
+diff --git a/components/media/player/lib.rs b/components/media/player/lib.rs
+index 86819fa..f2d6447 100644
+--- a/components/media/player/lib.rs
++++ b/components/media/player/lib.rs
+@@ -120,6 +120,11 @@ pub trait Player: Send + MediaInstance + MallocSizeOf {
+     fn playback_rate(&self) -> f64;
+     fn push_data(&self, data: Vec<u8>) -> Result<(), PlayerError>;
+     fn end_of_stream(&self) -> Result<(), PlayerError>;
++    /// The current position in seconds, if the player can tell. This is more precise than
++    /// [`PlayerEvent::PositionChanged`], which is only sent now and then.
++    fn position(&self) -> Option<f64> {
++        None
++    }
+     /// Get the list of time ranges in seconds that have been buffered.
+     fn buffered(&self) -> Vec<Range<f64>>;
+     /// Set the stream to be played by the player.
+diff --git a/components/script/dom/html/embedded_content/htmlmediaelement.rs b/components/script/dom/html/embedded_content/htmlmediaelement.rs
+index e174952..393ffdf 100644
+--- a/components/script/dom/html/embedded_content/htmlmediaelement.rs
++++ b/components/script/dom/html/embedded_content/htmlmediaelement.rs
+@@ -3046,6 +3046,23 @@ impl HTMLMediaElement {
+         seekable
+     }
+ 
++    /// Ask the media engine for the position during playback, because the position it reports on
++    /// its own is up to half a second old.
++    fn precise_playback_position(&self) -> Option<f64> {
++        if !self.is_potentially_playing() {
++            return None;
++        }
++        let position = self.player.borrow().as_ref()?.lock().unwrap().position()?;
++        // Do not go back behind a position that scripts have seen, or beyond the end.
++        let position = position.max(self.official_playback_position.get());
++        let duration = self.duration.get();
++        Some(if duration.is_nan() {
++            position
++        } else {
++            position.min(duration)
++        })
++    }
++
+     /// <https://html.spec.whatwg.org/multipage/#earliest-possible-position>
+     fn earliest_possible_position(&self) -> f64 {
+         self.seekable()
+@@ -3618,7 +3635,8 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
+             // <https://github.com/whatwg/html/issues/11773>
+             self.current_seek_position.get()
+         } else {
+-            self.official_playback_position.get()
++            self.precise_playback_position()
++                .unwrap_or(self.official_playback_position.get())
+         })
+     }
+ 

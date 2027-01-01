@@ -1,0 +1,63 @@
+By Xabier Rodriguez Calvar (MPL-2.0), without the test changes.
+From https://github.com/calvaris/servo/commit/58ad74295e289c27d9d87d44bafed4155cdf22fb
+
+media: calling play on playing should remain playing
+
+There was a regression at #41027 .
+
+Testing: play-while-playing.html .
+
+
+diff --git a/components/script/dom/html/embedded_content/htmlmediaelement.rs b/components/script/dom/html/embedded_content/htmlmediaelement.rs
+index aa20283..f6d7a1b 100644
+--- a/components/script/dom/html/embedded_content/htmlmediaelement.rs
++++ b/components/script/dom/html/embedded_content/htmlmediaelement.rs
+@@ -492,25 +492,32 @@ impl HTMLMediaElement {
+             .as_ref()
+             .is_some_and(|player| !player.lock().unwrap().paused());
+ 
+-        if self.is_potentially_playing() && !is_playing {
+-            if let Some(ref player) = *self.player.borrow() {
+-                let player = player.lock().unwrap();
++        let is_potentially_playing = self.is_potentially_playing();
+ 
+-                if let Err(error) = player.set_playback_rate(self.playback_rate.get()) {
+-                    warn!("Could not set the playback rate: {error:?}");
+-                }
+-                if let Err(error) = player.set_volume(self.volume.get()) {
+-                    warn!("Could not set the volume: {error:?}");
++        match (is_playing, is_potentially_playing) {
++            (false, true) => {
++                if let Some(ref player) = *self.player.borrow() {
++                    let player = player.lock().unwrap();
++
++                    if let Err(error) = player.set_playback_rate(self.playback_rate.get()) {
++                        warn!("Could not set the playback rate: {error:?}");
++                    }
++                    if let Err(error) = player.set_volume(self.volume.get()) {
++                        warn!("Could not set the volume: {error:?}");
++                    }
++                    if let Err(error) = player.play() {
++                        error!("Could not play media: {error:?}");
++                    }
+                 }
+-                if let Err(error) = player.play() {
+-                    error!("Could not play media: {error:?}");
++            },
++            (true, false) => {
++                if let Some(ref player) = *self.player.borrow() &&
++                    let Err(error) = player.lock().unwrap().pause()
++                {
++                    error!("Could not pause player: {error:?}");
+                 }
+-            }
+-        } else if is_playing &&
+-            let Some(ref player) = *self.player.borrow() &&
+-            let Err(error) = player.lock().unwrap().pause()
+-        {
+-            error!("Could not pause player: {error:?}");
++            },
++            (true, true) | (false, false) => {},
+         }
+ 
+         self.update_keep_alive();

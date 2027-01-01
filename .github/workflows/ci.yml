@@ -68,7 +68,9 @@ jobs:
 
       - name: Strip
         if: matrix.task == 'build'
-        run: strip target/release/ferrite
+        run: |
+          objcopy --only-keep-debug target/release/ferrite ferrite.debug
+          strip target/release/ferrite
 
       - uses: actions/upload-artifact@v7
         if: matrix.task == 'build'
@@ -76,3 +78,10 @@ jobs:
           name: ferrite-linux-x86_64
           path: target/release/ferrite
           if-no-files-found: error
+
+      # The function names, for finding out where a build crashed or got stuck.
+      - uses: actions/upload-artifact@v7
+        if: matrix.task == 'build'
+        with:
+          name: ferrite-linux-x86_64-symbols
+          path: ferrite.debug

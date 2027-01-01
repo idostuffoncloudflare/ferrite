@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 dirs = "7.0.0"
-egui = "0.38.1"
+egui = { version = "0.38.1", features = ["default_fonts", "monochrome_emoji_fonts"] }
 egui-winit = { version = "0.38.1", features = ["wayland", "x11", "clipboard"] }
 egui_glow = { version = "0.38.1", features = ["winit"] }
 euclid = "0.22"
@@ -13,7 +13,7 @@ rfd = "0.18.0"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
-servo = "0.9.0"
+servo = { version = "0.9.0", features = ["media-gstreamer"] }
 url = "2.5"
 winit = "0.30.13"
 

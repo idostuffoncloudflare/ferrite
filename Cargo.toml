@@ -13,7 +13,7 @@ rfd = "0.18.0"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
-servo = { version = "0.9.0", features = ["media-gstreamer"] }
+servo = { path = "servo/components/servo", features = ["media-gstreamer-mse"] }
 url = "2.5"
 winit = "0.30.13"
 

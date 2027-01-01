@@ -19,9 +19,16 @@ Audio and video need GStreamer. On Arch:
 
 ## Building
 
+    ./get-servo.sh
     cargo build --release
 
-Compiling Servo needs a lot of memory. If the machine has less than 16 GB, use the CI build.
+The script downloads Servo 0.9.0 and applies `patches/`, which add Media Source Extensions so that
+streaming sites can play video. The first patch is by
+[arihant2math](https://github.com/arihant2math/servo). Servo's own work on this is in
+[servo#22416](https://github.com/servo/servo/issues/22416).
+
+This needs GStreamer 1.26 or newer. Compiling Servo also needs a lot of memory. If the machine has
+less than 16 GB, use the CI build, which is made for Arch Linux.
 
 ## Keys
 
@@ -42,8 +49,8 @@ Compiling Servo needs a lot of memory. If the machine has less than 16 GB, use t
 
 ## Not there yet
 
-Servo has no Media Source Extensions, so the players on YouTube, Niconico and similar sites
-cannot work. The ▶ button opens the video in mpv instead (needs `mpv` and `yt-dlp`).
+Streaming video is new and experimental. If a video does not play, the ▶ button opens it in mpv
+(needs `mpv` and `yt-dlp`).
 
 Downloads, extensions, password saving, and sites that need DRM. Servo is still young, so some
 sites will look wrong or not work.

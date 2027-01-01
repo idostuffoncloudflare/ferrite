@@ -169,6 +169,7 @@ fn preferences(profile: Option<&Path>) -> Preferences {
         dom_fontface_enabled: true,
         dom_indexeddb_enabled: true,
         dom_intersection_observer_enabled: true,
+        dom_media_source_extensions_enabled: true,
         dom_notification_enabled: true,
         dom_offscreen_canvas_enabled: true,
         dom_permissions_enabled: true,

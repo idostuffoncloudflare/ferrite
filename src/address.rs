@@ -94,7 +94,7 @@ pub fn is_tracker(url: &Url) -> bool {
     })
 }
 
-/// Sites whose players need Media Source Extensions, which Servo lacks.
+/// Sites that get a button for playing the video in mpv.
 const VIDEO_SITES: &[&str] = &[
     "bilibili.com",
     "dailymotion.com",

@@ -1,0 +1,554 @@
+diff --git a/components/media/backends/gstreamer/mse.rs b/components/media/backends/gstreamer/mse.rs
+index f48b73b..186bb0e 100644
+--- a/components/media/backends/gstreamer/mse.rs
++++ b/components/media/backends/gstreamer/mse.rs
+@@ -3,8 +3,10 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ use std::any::Any;
++use std::ops::Range;
+ use std::sync::{Arc, Mutex};
+ 
++use glib::prelude::*;
+ use gstreamer::ClockTime;
+ use gstreamer_mse::{
+     MediaSourceEOSError, MediaSourceError, MediaSourceReadyState, SourceBufferAppendMode,
+@@ -188,6 +190,36 @@ impl SourceBuffer for GStreamerSourceBuffer {
+             .map_err(to_mse_error)
+     }
+ 
++    #[allow(unsafe_code)]
++    fn buffered(&self) -> Vec<Range<f64>> {
++        // The Rust bindings do not wrap this function, because it returns an untyped GArray.
++        //
++        // SAFETY: The source buffer outlives the call, and a null error pointer means that
++        // errors are ignored. The function returns null or a GArray of GstMediaSourceRange
++        // owned by the caller, which is copied before being released.
++        unsafe {
++            let array = gstreamer_mse::ffi::gst_source_buffer_get_buffered(
++                self.0.as_ptr(),
++                std::ptr::null_mut(),
++            );
++            if array.is_null() {
++                return vec![];
++            }
++            let data = (*array).data as *const gstreamer_mse::ffi::GstMediaSourceRange;
++            let ranges = (0..(*array).len as usize)
++                .map(|index| {
++                    let range = data.add(index).read_unaligned();
++                    let start = ClockTime::from_nseconds(range.start).seconds_f64();
++                    let end = ClockTime::from_nseconds(range.end).seconds_f64();
++                    start..end
++                })
++                .filter(|range| range.start < range.end)
++                .collect();
++            glib_sys::g_array_unref(array);
++            ranges
++        }
++    }
++
+     fn append_buffer(&self, data: Vec<u8>) -> Result<(), MseError> {
+         self.0
+             .append_buffer(gstreamer::Buffer::from_mut_slice(data))
+diff --git a/components/media/player/mse.rs b/components/media/player/mse.rs
+index b0c2959..403153b 100644
+--- a/components/media/player/mse.rs
++++ b/components/media/player/mse.rs
+@@ -7,6 +7,7 @@
+ //! <https://w3c.github.io/media-source/>
+ 
+ use std::any::Any;
++use std::ops::Range;
+ 
+ use malloc_size_of::MallocSizeOf;
+ 
+@@ -55,6 +56,8 @@ pub trait SourceBuffer: Send + MallocSizeOf {
+     fn set_append_window_start(&self, start: f64) -> Result<(), MseError>;
+     fn append_window_end(&self) -> f64;
+     fn set_append_window_end(&self, end: f64) -> Result<(), MseError>;
++    /// The buffered time ranges, in seconds and in order.
++    fn buffered(&self) -> Vec<Range<f64>>;
+     fn append_buffer(&self, data: Vec<u8>) -> Result<(), MseError>;
+     fn abort(&self) -> Result<(), MseError>;
+     fn change_type(&self, mime: &str) -> Result<(), MseError>;
+diff --git a/components/script/dom/globalscope/globalscope.rs b/components/script/dom/globalscope/globalscope.rs
+index c0678eb..0188433 100644
+--- a/components/script/dom/globalscope/globalscope.rs
++++ b/components/script/dom/globalscope/globalscope.rs
+@@ -123,6 +123,7 @@ use crate::dom::globalscope::listeners::{
+ };
+ use crate::dom::idbfactory::IDBFactory;
+ use crate::dom::messageport::MessagePort;
++use crate::dom::mse::mediasource::MediaSource;
+ use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
+ use crate::dom::performance::performance::Performance;
+ use crate::dom::performance::performanceentry::EntryType;
+@@ -182,6 +183,11 @@ pub(crate) struct GlobalScope {
+     #[no_trace]
+     constellation_interest_counts: RefCell<FxHashMap<ConstellationInterest, usize>>,
+ 
++    /// The media sources that have an object URL, by URL.
++    ///
++    /// <https://w3c.github.io/media-source/#dom-url-createobjecturl>
++    media_source_urls: DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
++
+     /// The blobs managed by this global, if any.
+     blob_state: DomRefCell<HashMapTracedValues<BlobId, BlobInfo, FxBuildHasher>>,
+ 
+@@ -344,6 +350,24 @@ pub(crate) struct GlobalScope {
+ }
+ 
+ impl GlobalScope {
++    pub(crate) fn add_media_source_url(&self, url: String, source: &MediaSource) {
++        self.media_source_urls
++            .borrow_mut()
++            .insert(url, Dom::from_ref(source));
++    }
++
++    /// Returns whether `url` belonged to a media source.
++    pub(crate) fn remove_media_source_url(&self, url: &str) -> bool {
++        self.media_source_urls.borrow_mut().remove(url).is_some()
++    }
++
++    pub(crate) fn media_source_for_url(&self, url: &str) -> Option<DomRoot<MediaSource>> {
++        self.media_source_urls
++            .borrow()
++            .get(url)
++            .map(|source| DomRoot::from_ref(&**source))
++    }
++
+     /// Terminate any ongoing fetches, close event source, and clear loaded script modules.
+     pub(crate) fn tear_down(&self) {
+         self.fetch_group_mut().terminate(self);
+@@ -456,6 +480,7 @@ impl GlobalScope {
+             gpu_id_hub,
+             #[cfg(feature = "webgpu")]
+             gpu_devices: DomRefCell::new(HashMapTracedValues::new_fx()),
++            media_source_urls: DomRefCell::new(HashMapTracedValues::new_fx()),
+             frozen_supported_performance_entry_types: CachedFrozenArray::new(),
+             console_group_stack: DomRefCell::new(Vec::new()),
+             console_count_map: Default::default(),
+diff --git a/components/script/dom/html/embedded_content/htmlmediaelement.rs b/components/script/dom/html/embedded_content/htmlmediaelement.rs
+index 6cee0e7..aa20283 100644
+--- a/components/script/dom/html/embedded_content/htmlmediaelement.rs
++++ b/components/script/dom/html/embedded_content/htmlmediaelement.rs
+@@ -58,7 +58,7 @@ use crate::dom::bindings::codegen::Bindings::TextTrackCueBinding::TextTrackCueMe
+ use crate::dom::bindings::codegen::Bindings::URLBinding::URLMethods;
+ use crate::dom::bindings::codegen::Bindings::WindowBinding::Window_Binding::WindowMethods;
+ use crate::dom::bindings::codegen::UnionTypes::{
+-    MediaStreamOrMediaSourceOrBlob, VideoTrackOrAudioTrackOrTextTrack,
++    MediaSourceOrBlob, MediaStreamOrMediaSourceOrBlob, VideoTrackOrAudioTrackOrTextTrack,
+ };
+ use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
+ use crate::dom::bindings::inheritance::Castable;
+@@ -264,6 +264,9 @@ pub(crate) struct HTMLMediaElement {
+     /// is a blob.
+     #[no_trace]
+     blob_url: DomRefCell<Option<ServoUrl>>,
++    /// The media source that feeds the player, whether it was set through the src_object
++    /// attribute or through an object URL.
++    media_source: MutNullableDom<MediaSource>,
+     /// <https://html.spec.whatwg.org/multipage/#dom-media-played>
+     played: DomRefCell<TimeRangesContainer>,
+     // https://html.spec.whatwg.org/multipage/#dom-media-audiotracks
+@@ -450,6 +453,7 @@ impl HTMLMediaElement {
+             current_seek_position: Cell::new(f64::NAN),
+             resource_url: DomRefCell::new(None),
+             blob_url: DomRefCell::new(None),
++            media_source: Default::default(),
+             played: DomRefCell::new(TimeRangesContainer::default()),
+             audio_tracks_list: Default::default(),
+             video_tracks_list: Default::default(),
+@@ -1319,7 +1323,7 @@ impl HTMLMediaElement {
+         // then the load failed.
+         // Note that the resource fetch algorithm itself takes care
+         // of the cleanup in case of failure itself.
+-        self.resource_fetch_algorithm(cx, Resource::Url(url_record));
++        self.resource_fetch_algorithm(cx, self.resource_for_url(url_record));
+     }
+ 
+     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
+@@ -1392,7 +1396,7 @@ impl HTMLMediaElement {
+         // algorithm returns without aborting this one, then the load failed.
+         // Note that the resource fetch algorithm itself takes care
+         // of the cleanup in case of failure itself.
+-        self.resource_fetch_algorithm(cx, Resource::Url(url_record));
++        self.resource_fetch_algorithm(cx, self.resource_for_url(url_record));
+     }
+ 
+     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
+@@ -1694,7 +1698,10 @@ impl HTMLMediaElement {
+                 if let Some(ref src_object) = *self.src_object.borrow() {
+                     match src_object {
+                         SrcObject::Blob(blob) => {
+-                            let blob_url = URL::CreateObjectURL(&self.global(), blob);
++                            let blob_url = URL::CreateObjectURL(
++                                &self.global(),
++                                MediaSourceOrBlob::Blob(DomRoot::from_ref(blob)),
++                            );
+                             *self.blob_url.borrow_mut() =
+                                 Some(ServoUrl::parse(&blob_url.str()).expect("infallible"));
+                             self.fetch_request(cx, None, None);
+@@ -1716,23 +1723,35 @@ impl HTMLMediaElement {
+                                 }
+                             }
+                         },
+-                        SrcObject::MediaSource(source) => {
+-                            if self
+-                                .player
+-                                .borrow()
+-                                .as_ref()
+-                                .unwrap()
+-                                .lock()
+-                                .unwrap()
+-                                .attach_media_source(source.backend())
+-                                .is_err()
+-                            {
+-                                self.resource_selection_algorithm_failure_steps(cx);
+-                            }
+-                        },
++                        SrcObject::MediaSource(source) => self.attach_media_source(cx, source),
+                     }
+                 }
+             },
++            Resource::MediaSource(source) => self.attach_media_source(cx, &source),
++        }
++    }
++
++    /// <https://w3c.github.io/media-source/#dfn-attaching-to-a-media-element>
++    fn attach_media_source(&self, cx: &JSContext, source: &MediaSource) {
++        let attached = self.player.borrow().as_ref().is_some_and(|player| {
++            player
++                .lock()
++                .unwrap()
++                .attach_media_source(source.backend())
++                .is_ok()
++        });
++        if attached {
++            self.media_source.set(Some(source));
++        } else {
++            self.resource_selection_algorithm_failure_steps(cx);
++        }
++    }
++
++    /// The resource that `url` stands for, which is a media source if it is the object URL of one.
++    fn resource_for_url(&self, url: ServoUrl) -> Resource {
++        match self.global().media_source_for_url(url.as_str()) {
++            Some(source) => Resource::MediaSource(source),
++            None => Resource::Url(url),
+         }
+     }
+ 
+@@ -2270,7 +2289,8 @@ impl HTMLMediaElement {
+                     return Err(());
+                 }
+             },
+-            _ => StreamType::Seekable,
++            Resource::MediaSource(_) => StreamType::MediaSource,
++            Resource::Url(_) => StreamType::Seekable,
+         };
+ 
+         let window = self.owner_window();
+@@ -2380,6 +2400,8 @@ impl HTMLMediaElement {
+     }
+ 
+     fn reset_media_player(&self, no_gc: &NoGC) {
++        self.media_source.set(None);
++
+         if self.player.borrow().is_none() {
+             return;
+         }
+@@ -2996,7 +3018,11 @@ impl HTMLMediaElement {
+ 
+     fn seekable(&self) -> TimeRangesContainer {
+         let mut seekable = TimeRangesContainer::default();
+-        if let Some(ref player) = *self.player.borrow() {
++        if let Some(source) = self.media_source.get() {
++            for range in source.seekable() {
++                let _ = seekable.add(range.start, range.end);
++            }
++        } else if let Some(ref player) = *self.player.borrow() {
+             let ranges = player.lock().unwrap().seekable();
+             for range in ranges {
+                 let _ = seekable.add(range.start, range.end);
+@@ -3131,7 +3157,7 @@ impl HTMLMediaElement {
+     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>
+     pub(crate) fn origin_is_clean(&self) -> bool {
+         // Step 5.local (media provider object).
+-        if self.src_object.borrow().is_some() {
++        if self.src_object.borrow().is_some() || self.media_source.get().is_some() {
+             // The resource described by the current media resource, if any,
+             // contains the media data. It is CORS-same-origin.
+             return true;
+@@ -3620,7 +3646,11 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
+     /// <https://html.spec.whatwg.org/multipage/#dom-media-buffered>
+     fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
+         let mut buffered = TimeRangesContainer::default();
+-        if let Some(ref player) = *self.player.borrow() {
++        if let Some(source) = self.media_source.get() {
++            for range in source.buffered() {
++                let _ = buffered.add(range.start, range.end);
++            }
++        } else if let Some(ref player) = *self.player.borrow() {
+             let ranges = player.lock().unwrap().buffered();
+             for range in ranges {
+                 let _ = buffered.add(range.start, range.end);
+@@ -3896,6 +3926,7 @@ impl MicrotaskRunnable for MediaElementMicrotask {
+ 
+ enum Resource {
+     Object,
++    MediaSource(DomRoot<MediaSource>),
+     Url(ServoUrl),
+ }
+ 
+diff --git a/components/script/dom/mse/mediasource.rs b/components/script/dom/mse/mediasource.rs
+index c8b67db..ad6cf61 100644
+--- a/components/script/dom/mse/mediasource.rs
++++ b/components/script/dom/mse/mediasource.rs
+@@ -2,6 +2,8 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
++use std::ops::Range;
++
+ use dom_struct::dom_struct;
+ use js::context::JSContext;
+ use js::rust::HandleObject;
+@@ -70,6 +72,47 @@ impl MediaSource {
+         &*self.backend
+     }
+ 
++    /// The ranges that every source buffer has data for, which are the ranges that can be played.
++    ///
++    /// <https://w3c.github.io/media-source/#htmlmediaelement-extensions-buffered>
++    pub(crate) fn buffered(&self) -> Vec<Range<f64>> {
++        let mut buffers = self.source_buffers.buffered();
++        if self.backend.ready_state() == mse::ReadyState::Ended {
++            // Tracks rarely end at exactly the same time, so once the stream has ended the
++            // last range of each buffer reaches to the highest end time.
++            let highest_end_time = buffers
++                .iter()
++                .filter_map(|ranges| ranges.last())
++                .fold(0., |highest, range| f64::max(highest, range.end));
++            for range in buffers.iter_mut().filter_map(|ranges| ranges.last_mut()) {
++                range.end = highest_end_time;
++            }
++        }
++        buffers
++            .into_iter()
++            .reduce(|left, right| intersect(&left, &right))
++            .unwrap_or_default()
++    }
++
++    /// <https://w3c.github.io/media-source/#htmlmediaelement-extensions-seekable>
++    pub(crate) fn seekable(&self) -> Vec<Range<f64>> {
++        let duration = self.backend.duration();
++        if duration.is_nan() {
++            return vec![];
++        }
++        // TODO: Take the live seekable range into account.
++        let end = if duration.is_infinite() {
++            self.buffered().last().map_or(0., |range| range.end)
++        } else {
++            duration
++        };
++        if end > 0. {
++            std::iter::once(0.0..end).collect()
++        } else {
++            vec![]
++        }
++    }
++
+     fn check_not_updating(&self) -> ErrorResult {
+         if self.source_buffers.is_any_updating() {
+             return Err(Error::InvalidState(Some(
+@@ -80,6 +123,20 @@ impl MediaSource {
+     }
+ }
+ 
++/// Intersect two ordered lists of ranges.
++fn intersect(left: &[Range<f64>], right: &[Range<f64>]) -> Vec<Range<f64>> {
++    let mut result = vec![];
++    for left in left {
++        for right in right {
++            let range = f64::max(left.start, right.start)..f64::min(left.end, right.end);
++            if range.start < range.end {
++                result.push(range);
++            }
++        }
++    }
++    result
++}
++
+ impl MediaSourceMethods<crate::DomTypeHolder> for MediaSource {
+     /// <https://w3c.github.io/media-source/#dom-mediasource-constructor>
+     fn Constructor(
+diff --git a/components/script/dom/mse/sourcebuffer.rs b/components/script/dom/mse/sourcebuffer.rs
+index e2a150a..717eb97 100644
+--- a/components/script/dom/mse/sourcebuffer.rs
++++ b/components/script/dom/mse/sourcebuffer.rs
+@@ -3,6 +3,7 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
+ use std::cell::Cell;
++use std::ops::Range;
+ 
+ use dom_struct::dom_struct;
+ use js::context::JSContext;
+@@ -26,6 +27,7 @@ use crate::dom::bindings::str::DOMString;
+ use crate::dom::eventtarget::EventTarget;
+ use crate::dom::mse::dom_error;
+ use crate::dom::mse::mediasource::MediaSource;
++use crate::dom::timeranges::{TimeRanges, TimeRangesContainer};
+ use crate::dom::window::Window;
+ 
+ #[derive(Clone, Copy, JSTraceable, MallocSizeOf, PartialEq)]
+@@ -86,6 +88,13 @@ impl SourceBuffer {
+         &*self.backend
+     }
+ 
++    pub(crate) fn buffered(&self) -> Vec<Range<f64>> {
++        if self.parent.get().is_none() {
++            return vec![];
++        }
++        self.backend.buffered()
++    }
++
+     /// Called when this buffer is removed from the `sourceBuffers` of its parent.
+     ///
+     /// <https://w3c.github.io/media-source/#dom-mediasource-removesourcebuffer>
+@@ -162,6 +171,16 @@ impl SourceBufferMethods<crate::DomTypeHolder> for SourceBuffer {
+         self.updating.get().is_some()
+     }
+ 
++    /// <https://w3c.github.io/media-source/#dom-sourcebuffer-buffered>
++    fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
++        // TODO: This should throw once the buffer has been removed from its media source.
++        let mut ranges = TimeRangesContainer::default();
++        for range in self.buffered() {
++            let _ = ranges.add(range.start, range.end);
++        }
++        TimeRanges::new(cx, self.global().as_window(), ranges)
++    }
++
+     /// <https://w3c.github.io/media-source/#dom-sourcebuffer-timestampoffset>
+     fn TimestampOffset(&self) -> Finite<f64> {
+         Finite::wrap(self.backend.timestamp_offset())
+diff --git a/components/script/dom/mse/sourcebufferlist.rs b/components/script/dom/mse/sourcebufferlist.rs
+index 4f4670e..4561c23 100644
+--- a/components/script/dom/mse/sourcebufferlist.rs
++++ b/components/script/dom/mse/sourcebufferlist.rs
+@@ -2,6 +2,8 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+ 
++use std::ops::Range;
++
+ use dom_struct::dom_struct;
+ use js::context::JSContext;
+ use script_bindings::cell::DomRefCell;
+@@ -55,6 +57,11 @@ impl SourceBufferList {
+         self.buffers.borrow().iter().any(|buffer| buffer.Updating())
+     }
+ 
++    /// The buffered ranges of each source buffer.
++    pub(crate) fn buffered(&self) -> Vec<Vec<Range<f64>>> {
++        self.buffers.borrow().iter().map(|buffer| buffer.buffered()).collect()
++    }
++
+     pub(crate) fn contains(&self, buffer: &SourceBuffer) -> bool {
+         self.buffers.borrow().iter().any(|b| &**b == buffer)
+     }
+diff --git a/components/script/dom/url/url.rs b/components/script/dom/url/url.rs
+index 7af3ab6..25a9b9e 100644
+--- a/components/script/dom/url/url.rs
++++ b/components/script/dom/url/url.rs
+@@ -22,11 +22,11 @@ use url::Url;
+ use uuid::Uuid;
+ 
+ use crate::dom::bindings::codegen::Bindings::URLBinding::URLMethods;
++use crate::dom::bindings::codegen::UnionTypes::MediaSourceOrBlob;
+ use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
+ use crate::dom::bindings::reflector::DomGlobal;
+ use crate::dom::bindings::root::{DomRoot, MutNullableDom};
+ use crate::dom::bindings::str::{DOMString, USVString};
+-use crate::dom::blob::Blob;
+ use crate::dom::globalscope::GlobalScope;
+ use crate::dom::url::urlhelper::UrlHelper;
+ use crate::dom::url::urlsearchparams::URLSearchParams;
+@@ -193,18 +193,30 @@ impl URLMethods<crate::DomTypeHolder> for URL {
+     }
+ 
+     /// <https://w3c.github.io/FileAPI/#dfn-createObjectURL>
+-    fn CreateObjectURL(global: &GlobalScope, blob: &Blob) -> DOMString {
++    fn CreateObjectURL(global: &GlobalScope, obj: MediaSourceOrBlob) -> DOMString {
+         // XXX: Second field is an unicode-serialized Origin, it is a temporary workaround
+         //      and should not be trusted. See issue https://github.com/servo/servo/issues/11722
+         let origin = global.origin();
+ 
+-        let id = blob.get_blob_url_id();
+-
+-        DOMString::from(URL::unicode_serialization_blob_url(origin.immutable(), &id))
++        match obj {
++            MediaSourceOrBlob::Blob(blob) => DOMString::from(URL::unicode_serialization_blob_url(
++                origin.immutable(),
++                &blob.get_blob_url_id(),
++            )),
++            MediaSourceOrBlob::MediaSource(source) => {
++                let url = URL::unicode_serialization_blob_url(origin.immutable(), &Uuid::new_v4());
++                global.add_media_source_url(url.clone(), &source);
++                DOMString::from(url)
++            },
++        }
+     }
+ 
+     /// <https://w3c.github.io/FileAPI/#dfn-revokeObjectURL>
+     fn RevokeObjectURL(global: &GlobalScope, url: DOMString) {
++        if global.remove_media_source_url(&url.str()) {
++            return;
++        }
++
+         // If the value provided for the url argument is not a Blob URL OR
+         // if the value provided for the url argument does not have an entry in the Blob URL Store,
+         // this method call does nothing. User agents may display a message on the error console.
+diff --git a/components/script_bindings/codegen/Bindings.conf b/components/script_bindings/codegen/Bindings.conf
+index 456382c..d9e90d0 100644
+--- a/components/script_bindings/codegen/Bindings.conf
++++ b/components/script_bindings/codegen/Bindings.conf
+@@ -1174,6 +1174,10 @@ DOMInterfaces = {
+     'cx': ['AddSourceBuffer'],
+ },
+ 
++'SourceBuffer': {
++    'cx': ['Buffered'],
++},
++
+ 'MediaStream': {
+     'cx': ['Clone'],
+ },
+diff --git a/components/script_bindings/webidls/SourceBuffer.webidl b/components/script_bindings/webidls/SourceBuffer.webidl
+index 60603ee..f20c249 100644
+--- a/components/script_bindings/webidls/SourceBuffer.webidl
++++ b/components/script_bindings/webidls/SourceBuffer.webidl
+@@ -13,7 +13,7 @@ enum AppendMode {
+ interface SourceBuffer : EventTarget {
+   [SetterThrows] attribute AppendMode mode;
+   readonly attribute boolean updating;
+-  // readonly attribute TimeRanges buffered;
++  readonly attribute TimeRanges buffered;
+   [SetterThrows] attribute double timestampOffset;
+   // readonly attribute AudioTrackList audioTracks;
+   // readonly attribute VideoTrackList videoTracks;
+diff --git a/components/script_bindings/webidls/URL.webidl b/components/script_bindings/webidls/URL.webidl
+index 4bb54c1..8f2fd32 100644
+--- a/components/script_bindings/webidls/URL.webidl
++++ b/components/script_bindings/webidls/URL.webidl
+@@ -26,7 +26,7 @@ interface URL {
+            attribute USVString hash;
+ 
+   // https://w3c.github.io/FileAPI/#creating-revoking
+-  static DOMString createObjectURL(Blob blob);
++  static DOMString createObjectURL((MediaSource or Blob) obj);
+   static undefined revokeObjectURL(DOMString url);
+ 
+   USVString toJSON();

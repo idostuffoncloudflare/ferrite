@@ -12,7 +12,7 @@ use egui::{
 use euclid::{Point2D, Scale, Size2D};
 use servo::{
     EmbedderControl, JSValue, LoadStatus, OffscreenRenderingContext, PixelFormat, RenderingContext,
-    Servo, WebView, WebViewBuilder, WebViewId,
+    Servo, UserContentManager, UserScript, WebView, WebViewBuilder, WebViewId,
 };
 use url::Url;
 use winit::dpi::PhysicalSize;
@@ -98,6 +98,8 @@ pub struct Browser {
     // Web views must be dropped before the engine.
     pub tabs: Vec<Tab>,
     prompts: Vec<Prompt>,
+    /// Fixes injected into every page.
+    page_scripts: Rc<UserContentManager>,
     pub servo: Servo,
     pub bridge: Rc<Bridge>,
     pub page_context: Rc<OffscreenRenderingContext>,
@@ -114,6 +116,7 @@ pub struct Browser {
     pub background_click: bool,
     fullscreen: bool,
     page_fullscreen: bool,
+    window_title: String,
     address: String,
     address_focused: bool,
     focus_address: bool,
@@ -136,7 +139,10 @@ impl Browser {
         proxy: EventLoopProxy<UserEvent>,
     ) -> Self {
         bridge.block_trackers.set(store.settings.block_trackers);
+        let page_scripts = Rc::new(UserContentManager::new(&servo));
+        page_scripts.add_script(Rc::new(UserScript::new(include_str!("page.js").into(), None)));
         Self {
+            page_scripts,
             tabs: vec![],
             prompts: vec![],
             servo,
@@ -154,6 +160,7 @@ impl Browser {
             background_click: false,
             fullscreen: false,
             page_fullscreen: false,
+            window_title: String::new(),
             address: String::new(),
             address_focused: false,
             focus_address: false,
@@ -199,6 +206,7 @@ impl Browser {
     fn create_webview(&self, url: Url) -> WebView {
         WebViewBuilder::new(&self.servo, self.page_context.clone())
             .delegate(self.bridge.clone())
+            .user_content_manager(self.page_scripts.clone())
             .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
             .url(url)
             .build()
@@ -484,6 +492,7 @@ impl Browser {
                 let webview = request
                     .builder(self.page_context.clone())
                     .delegate(self.bridge.clone())
+                    .user_content_manager(self.page_scripts.clone())
                     .hidpi_scale_factor(Scale::new(self.window.scale_factor() as f32))
                     .build();
                 let tab = Tab { webview: Some(webview), ..Tab::blank() };
@@ -572,6 +581,11 @@ impl Browser {
     pub fn ui(&mut self, ui: &mut Ui) -> Vec<Action> {
         let mut actions = vec![];
         let ctx = ui.ctx().clone();
+        let title = &self.tabs[self.active].title;
+        if self.window_title != *title {
+            self.window_title.clone_from(title);
+            self.window.set_title(&format!("{title} - Ferrite"));
+        }
         if !self.fullscreen && !self.page_fullscreen {
             let bar = |color| Frame::new().fill(color).inner_margin(Margin::symmetric(6, 4));
             Panel::top("tabs").frame(bar(TAB_BAR)).show_separator_line(false)
@@ -762,7 +776,11 @@ impl Browser {
                         for (index, page) in suggestions.iter().enumerate() {
                             let text = format!("{}  —  {}", shorten(&page.title, 60), shorten(&page.url, 90));
                             let row = Button::selectable(self.suggestion == Some(index), text).truncate();
-                            let row = ui.add_sized([ui.available_width(), 24.0], row);
+                            let row = ui
+                                .with_layout(Layout::top_down_justified(Align::LEFT), |ui| {
+                                    ui.add(row.min_size(Vec2::new(0.0, 24.0)))
+                                })
+                                .inner;
                             if row.is_pointer_button_down_on() {
                                 typed_choice = Some(page.url.clone());
                             }
@@ -979,7 +997,8 @@ impl Browser {
 
     fn history_window(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
         let mut open = true;
-        egui::Window::new("History").open(&mut open).default_size([560.0, 420.0]).show(ctx, |ui| {
+        egui::Window::new("History").open(&mut open).default_size([560.0, 420.0])
+            .default_pos(self.page_rect.min + Vec2::splat(12.0)).show(ctx, |ui| {
             ui.add(TextEdit::singleline(&mut self.history_filter).hint_text("Filter").desired_width(f32::INFINITY));
             let filter = self.history_filter.to_lowercase();
             let visits: Vec<_> = self
